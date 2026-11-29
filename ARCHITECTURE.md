@@ -36,9 +36,17 @@ one, since the session already runs Keyway: keyway restart has the extension loa
 then restarts the agent and, once the system has asked for a password, the router. A GNOME Shell
 imports an extension's code once per login, so extension.js there is only a small loader, which
 imports a copy of adapter.js named by its checksum and does so again when asked; a change to the
-loader itself still waits for a login. Cinnamon reloads an extension by itself. keyway remove keeps
+loader itself still waits for a login. Shell 42 to 44 read an extension as a script, so __init__.js
+is the same loader for them, which their importer finds before extension.js; adapter.js is one file
+for every Shell and takes the Shell's own files as modules or as scripts, whichever that Shell has.
+Cinnamon reloads an extension by itself. keyway remove keeps
 one user on the desktop's switcher, with the standard Hidden entry of the same name in
 ~/.config/autostart.
+A package also replaces the switcher on GDM's login screen, from GDM 42, the first whose Shell
+runs extensions there: a file among GDM's own settings turns the extension on, and the agent
+starts with the login screen's session, from a systemd unit that only that session's targets
+want, or from GDM's autostart directory where it runs that session without systemd. The login
+screen has the system's layouts and the default shortcuts, and its menu offers the layouts alone.
 The layout list is the same as the desktop's keyboard
 settings panel, which the settings window links to, and it offers to turn off a system shortcut
 on modifier keys that would switch layouts twice alongside Keyway's. On GNOME the extension also
@@ -59,7 +67,13 @@ published code pages and have not been confirmed on a Windows machine. The route
 real kernel in a throwaway VM (tools/run_vm_tests.sh), the agent and extension in an isolated
 headless Shell (tools/run_headless_tests.sh) and a sandboxed Cinnamon 6.4 and 6.6 on a private X
 server (tools/run_cinnamon_tests.sh), all with a fake router, and the settings window on a private
-X server with real input (tools/run_settings_tests.sh). For 6.6 those scripts ran inside a complete
+X server with real input (tools/run_settings_tests.sh). The Shell was 50 on this system, and 42,
+43, 44 and 45 inside complete Ubuntu 22.04, Debian 12, Ubuntu 23.04 and Ubuntu 23.10 systems
+unpacked for KEYWAY_GNOME_ROOT; Shell 46 to 49 have not run. Each of those five also ran as the
+login screen, started in that mode with a stand-in for the system's layouts; no GDM has shown
+Keyway for real, and of its start there only this is checked: each of those systems' own systemd
+names the agent's unit for the login screen's targets alone, and their dconf compiles the
+setting. For 6.6 those scripts ran inside a complete
 Linux Mint 22.3 system, with the Mint package installed there by apt; a manual run there also saw
 real logins through cinnamon-session, with systemctl stubbed: the package's session entry replaced
 the applet with no setup, keyway remove kept the applet at the next login and keyway setup undid
@@ -73,14 +87,18 @@ there, on systemd 255. The first install on a real Ubuntu 26.04 found both fault
 second revision then ran there under systemd 259 on GNOME Shell 50, with the extension loaded into
 the running session through Looking Glass: Alt+Shift switched layouts, an Alt code typed its
 character, and typing and the Print key worked as before. The indicator's country flags and codes
-such as PT-BR, from data/layout_labels.json, have run only in the isolated GNOME Shell 50 and
+such as PT-BR, from data/layout_labels.json, have run only in those isolated GNOME Shells and
 sandboxed Cinnamon 6.4 and 6.6. So has keyway restart, with systemctl stubbed: it made each of them
 run an extension changed on disk, and on GNOME also in a replay of a session that began with the
-second revision's extension, after one Looking Glass line gave that Shell the loader. No package
-has run on Debian, and no real login has yet started Keyway from the session entry. build.sh
+second revision's extension, after one Looking Glass line gave that Shell the loader. On Debian
+the package has only been installed and removed, by Debian 12's dpkg in a sandbox, and no real
+login has yet started Keyway from the session entry. build.sh
 compiles the workspace into bin/ with intermediates in .build/. tools/build_packages.sh builds
-.deb packages into packages/ for releases with glibc 2.39 or newer and GNOME Shell 46 or
-Cinnamon 6.2 or newer; only Shell 50 and Cinnamon 6.4 and 6.6 have been tested.
+.deb packages into packages/ for GNOME Shell 42 or Cinnamon 6.2 or newer. Binaries need at least
+the C library of the system that built them, so a release is built with KEYWAY_BUILD_ROOT naming
+an unpacked Ubuntu 22.04, inside which cargo then runs. Those binaries need glibc 2.34, and the
+Ubuntu and Debian packages made of them were installed and removed by the dpkg of each of the four
+older systems above, in a sandbox.
 clean_source.sh asks for confirmation, then removes everything except bin/, packages/ (and .git unless
 told otherwise), which is why runtime files are embedded in the binaries: keyway setup
 installs them. Device access needs the planned udev rule and system service.
@@ -173,6 +191,7 @@ keyway/
 |-- extension/                      Desktop extensions, embedded by keyway setup
 |   |-- keyboard.css                The on-screen keyboard's light and dark look, for both
 |   |-- gnome/keyway@local/
+|   |   |-- __init__.js             The same loader for GNOME Shell 42 to 44, which read scripts
 |   |   |-- adapter.js              GNOME Shell: D-Bus adapter, indicator and on-screen keyboard
 |   |   |-- extension.js            Loads adapter.js, and again when keyway restart asks
 |   |   `-- metadata.json
@@ -188,6 +207,9 @@ keyway/
 |   |-- keyway-router.service       Sandboxed system service
 |   |-- keyway.service              User service for the agent
 |   |-- keyway-autostart.desktop    Starts that service in Cinnamon sessions, without a package
+|   |-- keyway-login.dconf          A package's setting that turns the extension on in GDM
+|   |-- keyway-login.desktop        Starts the agent on a login screen GDM runs without systemd
+|   |-- keyway-login.service        User service for the agent on GDM's login screen
 |   |-- keyway-session.desktop      A package's session entry, which turns Keyway on at login
 |   |-- keyway-settings.desktop     Application list and taskbar menu entry point
 |   `-- 30-keyway.quirks            libinput: keep touchpad disable-while-typing working
@@ -202,6 +224,7 @@ keyway/
     |-- generate_code_pages.py      Regenerates data/code_pages/ during development
     |-- generate_layout_labels.py   Regenerates data/layout_labels.json and data/flags/
     |-- headless_agent_test.py      Drives the agent and extension on either desktop
+    |-- headless_locale_service.py  Stands in for the system's layouts in the login screen test
     |-- headless_test_window.py     Focused GTK client that reports what it receives
     |-- package_vm_scenario.py      Inside that VM: installs packages, tests the router
     |-- run_cinnamon_tests.sh       Runs that test on a sandboxed Cinnamon

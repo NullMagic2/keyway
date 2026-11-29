@@ -15,6 +15,11 @@ case "$1" in
             systemctl daemon-reload || true
         fi
 
+        # GDM's login screen settings still name Keyway's extension until they are built again.
+        if [ -x /usr/share/gdm/generate-config ]; then
+            /usr/share/gdm/generate-config || true
+        fi
+
         if [ "$1" = "purge" ]; then
             deb-systemd-helper purge keyway-router.service >/dev/null || true
         fi

@@ -15,10 +15,26 @@ import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
-import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
-import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
-import {getInputSourceManager} from 'resource:///org/gnome/shell/ui/status/keyboard.js';
+
+// The Shell's own files are modules like this one since 45, when its module for extensions
+// came, and scripts before, which only the older importer reads.
+const SHELL_FILES = 'resource:///org/gnome/shell';
+const SHELL_HAS_MODULES =
+    Gio.File.new_for_uri(`${SHELL_FILES}/extensions/extension.js`).query_exists(null);
+
+// Returns one of the Shell's files by its path among those of its interface, such as
+// status/keyboard.
+async function shellFile(path) {
+    if (SHELL_HAS_MODULES)
+        return import(`${SHELL_FILES}/ui/${path}.js`);
+
+    return path.split('/').reduce((scope, name) => scope[name], imports.ui);
+}
+
+const Main = await shellFile('main');
+const PanelMenu = await shellFile('panelMenu');
+const PopupMenu = await shellFile('popupMenu');
+const {getInputSourceManager} = await shellFile('status/keyboard');
 
 const BUS_NAME = 'org.keyway.Shell';
 const OBJECT_PATH = '/org/keyway/Shell';
@@ -62,6 +78,15 @@ const LANGUAGE_LABELS = {
 };
 // The class by which a theme shades an open submenu.
 const SUBMENU_SHADE_CLASS = 'popup-sub-menu';
+// The class of the place a menu row keeps for the mark of the selected one.
+const ROW_MARK_CLASS = 'popup-menu-ornament';
+
+// True when a menu row begins with a place for that mark, empty or not.
+function beginsWithMark(row) {
+    const first = row.get_first_child();
+
+    return first.visible && first.has_style_class_name(ROW_MARK_CLASS);
+}
 const INDICATOR_ROLE = 'keyway';
 const INDICATOR_NAME = 'Keyway';
 const MENU_ALIGNMENT = 0.5;
@@ -117,6 +142,8 @@ const KEY_MODIFIERS = new Map([[42, SHIFT_MASK], [54, SHIFT_MASK], [29, CONTROL_
 function modifierOf(key) {
     return key.role === LEVEL3_ROLE ? LEVEL3_MASK : KEY_MODIFIERS.get(key.code) ?? 0;
 }
+// How often the keyboard looks at them while shown, as only later Shells tell of each change.
+const MODIFIER_POLL_MS = 100;
 
 // What a key types with one more modifier, shown small in a corner of the key. Nothing for the
 // same letter in the other case, which the key's own label already tells.
@@ -491,12 +518,20 @@ class KeyboardViewer {
         this.showTheme();
         this.showLayout();
         this.showKeys();
+
+        this._followed = 0;
+        this._followId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, MODIFIER_POLL_MS, () => {
+            this._followModifiers();
+
+            return GLib.SOURCE_CONTINUE;
+        });
     }
 
     hide() {
         if (!this._panel)
             return;
 
+        GLib.source_remove(this._followId);
         this._releaseAll();
         this._endDrag();
         Main.layoutManager.removeChrome(this._panel);
@@ -609,6 +644,18 @@ class KeyboardViewer {
         const [, , modifiers] = global.get_pointer();
 
         return modifiers;
+    }
+
+    // Shows the keys again once a modifier went down or up on any keyboard.
+    _followModifiers() {
+        const followed = this._heldModifiers() &
+            (SHIFT_MASK | LEVEL3_MASK | CONTROL_MASK | ALT_MASK | SUPER_MASK);
+
+        if (followed === this._followed)
+            return;
+
+        this._followed = followed;
+        this._showLabels();
     }
 
     // Shows each key's label for the modifiers held here or on the real keyboard and for the
@@ -855,6 +902,8 @@ class KeywayIndicator extends PanelMenu.Button {
         this.menu.addMenuItem(this._languagesItem);
         this._settingsItem = this.menu.addAction('',
             () => Shell.AppSystem.get_default().lookup_app(SETTINGS_APP_ID)?.activate());
+        // Shells before 45 give every row that place, with nothing asked of them.
+        this._rowsKeepMark = beginsWithMark(this._settingsItem);
 
         this._languageItems = new Map();
 
@@ -864,6 +913,13 @@ class KeywayIndicator extends PanelMenu.Button {
             item.connect('activate', () => service.chooseLanguage(tag));
             this._languagesItem.menu.addMenuItem(item);
             this._languageItems.set(tag, item);
+        }
+
+        // The login screen offers the layouts alone: nobody's settings are there to change
+        // or to save a choice in, and its dialog takes every click meant for a keyboard.
+        if (Main.sessionMode.isGreeter) {
+            for (const item of [this._keyboardItem, this._languagesItem, this._settingsItem])
+                item.visible = false;
         }
 
         this.showLanguage();
@@ -908,7 +964,20 @@ class KeywayIndicator extends PanelMenu.Button {
             this._items.set(id, {item, text, flag});
         }
 
+        this._alignRows();
         this.showActive();
+    }
+
+    // Keeps the menu's other rows in line with the layouts' where every row has a place for
+    // the mark. Some of those Shells put it last in a row with a flag, which then begins
+    // further left, so the other rows keep theirs only while a layout's row begins with one.
+    _alignRows() {
+        const [layout] = this._items.values();
+        const kept = this._rowsKeepMark && Boolean(layout) && beginsWithMark(layout.item);
+        const ornament = kept ? PopupMenu.Ornament.NONE : PopupMenu.Ornament.HIDDEN;
+
+        for (const item of [this._keyboardItem, this._languagesItem, this._settingsItem])
+            item.setOrnament(ornament);
     }
 
     showActive() {

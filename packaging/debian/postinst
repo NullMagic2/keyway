@@ -1,11 +1,12 @@
 #!/bin/sh
 # Module: keyway.packaging.debian.postinst
-# Purpose: Apply the udev rule and start the router after installation.
+# Purpose: Apply the udev rule, start the router and tell GDM's login screen after installation.
 # Created: 2026-11-08
 # Architecture: The router stays idle with keyboards closed until a user's agent connects, which
 # the package's session entry brings about at that user's next login, where a desktop can load
 # the extension. A session already running keeps what it has until then, or until a user whose
-# session already runs Keyway asks for the upgrade with keyway restart.
+# session already runs Keyway asks for the upgrade with keyway restart. GDM's login screen
+# takes Keyway up when it next starts, once its settings are built again here.
 set -e
 
 if [ "$1" = "configure" ]; then
@@ -27,7 +28,14 @@ if [ "$1" = "configure" ]; then
         deb-systemd-invoke restart keyway-router.service || true
     fi
 
-    echo "Keyway is installed and replaces the keyboard layout switcher at each user's next login."
+    # Debian's and Ubuntu's GDM builds its login screen settings with this, which takes up the
+    # file that turns Keyway's extension on there. The login screen reads them when it next starts.
+    if [ -x /usr/share/gdm/generate-config ]; then
+        /usr/share/gdm/generate-config || true
+    fi
+
+    echo "Keyway is installed and replaces the keyboard layout switcher at each user's next login,"
+    echo "and GDM's on the login screen the next time it is shown."
     echo "A user who wants to keep the desktop's own switcher can run: keyway remove"
     echo "A session that already runs Keyway takes up this version with: keyway restart"
 

@@ -61,11 +61,15 @@ const KEYBOARD_STYLESHEET: (&str, &str) = (
 );
 
 /// Each desktop's extension files, by name and contents.
-const GNOME_EXTENSION_FILES: [(&str, &str); 4] = [
+const GNOME_EXTENSION_FILES: [(&str, &str); 5] = [
     KEYBOARD_STYLESHEET,
     (
         "extension.js",
         include_str!("../../../extension/gnome/keyway@local/extension.js"),
+    ),
+    (
+        "__init__.js",
+        include_str!("../../../extension/gnome/keyway@local/__init__.js"),
     ),
     (
         "adapter.js",
@@ -519,6 +523,7 @@ mod tests {
                 .exists()
         );
         assert!(paths.gnome_extension_directory.join("adapter.js").exists());
+        assert!(paths.gnome_extension_directory.join("__init__.js").exists());
 
         for extension in [
             &paths.gnome_extension_directory,

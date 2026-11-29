@@ -1,0 +1,9 @@
+# Module: keyway.packaging.login_settings
+# Purpose: Turn Keyway's extension on for GDM's login screen.
+# Created: 2026-11-29
+# Architecture: Installed by the packages among the files that Debian's and Ubuntu's GDM builds
+# its login screen settings from, each time it starts and when the package scripts ask. A file
+# with a higher number, such as the administrator's own, can list other extensions instead.
+
+[org/gnome/shell]
+enabled-extensions=['keyway@local']

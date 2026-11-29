@@ -15,12 +15,14 @@ Keyway is a keyboard language switcher for Linux that works like the one in Wind
 - **Types characters by Alt code.** Hold Alt and type a number on the keypad: Alt+130 gives é.
 - **Shows the active layout in the taskbar**, with its flag and code, such as PT-BR, and a
   menu to pick another.
+- **Does the same on GDM's login screen**, with the system's layouts, when installed from a
+  package.
 - **Has an on-screen keyboard** that shows where the active layout puts each character, and
   types the keys you click.
 - **Has a settings window** for layouts, shortcuts and Alt codes.
 - **Speaks English, Spanish, Portuguese and Greek**, chosen in the taskbar menu.
 
-It runs on GNOME Shell 46 or later and Cinnamon 6.2 or later.
+It runs on GNOME Shell 42 or later and Cinnamon 6.2 or later.
 
 ## Install
 

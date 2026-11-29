@@ -49,6 +49,54 @@ cinnamon_uses_input_sources() {
     [[ -e "$1/usr/share/cinnamon/js/ui/keyboardManager.js" ]]
 }
 
+# Fills system_sandbox with the bwrap arguments for running a command inside a complete system
+# unpacked at the given root: on its libraries alone, and seeing of this system only its users
+# and the project, read-only. What the command changes there stays in memory.
+complete_system_sandbox() {
+    system_sandbox=(
+        bwrap --unshare-pid --overlay-src "$1" --tmp-overlay /
+        --dev /dev --proc /proc --tmpfs /tmp
+        --ro-bind /etc/passwd /etc/passwd --ro-bind /etc/group /etc/group
+        --ro-bind "$project_dir" "$project_dir"
+        --die-with-parent
+    )
+}
+
+# Runs cargo build with the given arguments and leaves the directory of its output in target_dir.
+# With KEYWAY_BUILD_ROOT, a complete system unpacked there builds it with this user's rustup
+# toolchain, so that the binaries need no newer libraries than that system has.
+cargo_build() {
+    local build_root="${KEYWAY_BUILD_ROOT:-}"
+
+    if [[ -z "$build_root" ]]; then
+        target_dir="$project_dir/.build"
+        "${CARGO:-cargo}" build --manifest-path "$project_dir/Cargo.toml" --locked \
+            --target-dir "$target_dir" "$@"
+        return
+    fi
+
+    if ! is_complete_system "$build_root"; then
+        fail "KEYWAY_BUILD_ROOT is not a complete system: $build_root"
+    fi
+
+    local cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+    local rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
+    local system_sandbox
+
+    # Kept apart from this system's own builds, which link against other libraries.
+    target_dir="$project_dir/.build/build-root"
+    mkdir -p -- "$target_dir"
+    complete_system_sandbox "$build_root"
+
+    "${system_sandbox[@]}" \
+        --ro-bind "$cargo_home" "$cargo_home" --ro-bind "$rustup_home" "$rustup_home" \
+        --bind "$target_dir" "$target_dir" \
+        --setenv CARGO_HOME "$cargo_home" --setenv RUSTUP_HOME "$rustup_home" \
+        --setenv PATH "$cargo_home/bin:/usr/bin" \
+        cargo build --manifest-path "$project_dir/Cargo.toml" --locked --offline \
+        --target-dir "$target_dir" "$@"
+}
+
 # Fills cinnamon_sandbox with the bwrap arguments for running Cinnamon out of a package root,
 # and compiles its schemas into the given directory. A complete system runs alone, on its own
 # libraries, and any changes stay in memory. An unpacked root is laid over this system. Either
@@ -63,12 +111,11 @@ prepare_cinnamon_sandbox() {
     mkdir -p -- "$schema_dir"
 
     if is_complete_system "$package_root"; then
+        local system_sandbox
+
         cp "$package_root/usr/share/glib-2.0/schemas/"* "$schema_dir/"
-        cinnamon_sandbox=(
-            bwrap --unshare-pid --overlay-src "$package_root" --tmp-overlay /
-            --dev /dev --proc /proc --tmpfs /tmp --bind-try /tmp/.X11-unix /tmp/.X11-unix
-            --ro-bind /etc/passwd /etc/passwd --ro-bind /etc/group /etc/group
-        )
+        complete_system_sandbox "$package_root"
+        cinnamon_sandbox=("${system_sandbox[@]}" --bind-try /tmp/.X11-unix /tmp/.X11-unix)
     else
         cp /usr/share/glib-2.0/schemas/* "$package_root/usr/share/glib-2.0/schemas/"* "$schema_dir/"
         cinnamon_sandbox=(

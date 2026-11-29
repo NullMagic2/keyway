@@ -1,0 +1,13 @@
+# Module: keyway.packaging.login_entry
+# Purpose: Start the Keyway agent on a login screen that GDM does not manage with systemd.
+# Created: 2026-11-29
+# Architecture: Installed by the packages in GDM's own autostart directory, which GDM before 49
+# passes to its login screen's session. A login screen that systemd manages skips this entry
+# and starts keyway-login.service, so the agent never runs twice.
+[Desktop Entry]
+Type=Application
+Name=Keyway agent
+TryExec=@KEYWAY_BIN@
+Exec=@KEYWAY_BIN@ run
+NoDisplay=true
+X-GNOME-HiddenUnderSystemd=true

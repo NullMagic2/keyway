@@ -1,0 +1,15 @@
+# Module: keyway.packaging.login_service
+# Purpose: Run the Keyway agent on GDM's login screen, as the user GDM shows it with.
+# Created: 2026-11-29
+# Architecture: Installed by the packages, which link it into the login screen's session targets
+# alone, so that no user's own session starts it. A GDM before 49 that does not manage its
+# login screen with systemd starts the agent from keyway-login.desktop instead.
+
+[Unit]
+Description=Keyway keyboard language agent on the login screen
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=@KEYWAY_BIN@ run
+Restart=on-failure
+RestartSec=2

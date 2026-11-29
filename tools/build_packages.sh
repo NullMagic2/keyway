@@ -3,7 +3,9 @@
 # Purpose: Build the Ubuntu, Debian and Linux Mint .deb packages into packages/.
 # Created: 2026-11-08
 # Architecture: Packages the binaries from build.sh with the files in packaging/. MAINTAINER
-# overrides the Maintainer field. Installs nothing, and needs no root.
+# overrides the Maintainer field. Installs nothing, and needs no root. A release is built with
+# KEYWAY_BUILD_ROOT at an unpacked Ubuntu 22.04, the oldest system the packages are for; built
+# on this system instead, they install only where its libraries or newer ones are.
 set -euo pipefail
 
 # Package files must not inherit a group-writable mode from the builder's environment.
@@ -15,12 +17,19 @@ source "$project_dir/tools/script_common.sh"
 readonly PACKAGE_NAME=keyway
 readonly DEBIAN_REVISION=1
 readonly ARCHITECTURE=amd64
-readonly MINIMUM_SHELL=46
+readonly MINIMUM_SHELL=42
 readonly MINIMUM_CINNAMON=6.2
 readonly DEFAULT_MAINTAINER='Keyway maintainers <28734029+NullMagic2@users.noreply.github.com>'
+# The C library of that oldest system, which Debian 12's is newer than.
+readonly OLDEST_GLIBC=2.35
 readonly GNOME_DEPENDENCY="gnome-shell (>= $MINIMUM_SHELL)"
 readonly CINNAMON_DEPENDENCY="cinnamon (>= $MINIMUM_CINNAMON)"
 readonly SESSION_ENTRY_PATH=/etc/xdg/autostart/keyway.desktop
+readonly GDM_DATA_DIRECTORY=/usr/share/gdm
+# The systemd targets of the login screen's session: GDM 49 names one, earlier ones one for each
+# kind of display.
+readonly LOGIN_SESSION_TARGETS=(gnome-session@gnome-login.target
+    gnome-session-wayland@gnome-login.target gnome-session-x11@gnome-login.target)
 readonly RUNTIME_DEPENDENCIES='acl, dbus-user-session, gsettings-desktop-schemas, init-system-helpers, librsvg2-common, libsystemd0, systemd, udev, x11-xkb-utils, xkb-data'
 readonly ROUTER_BINARY_PATH=/usr/libexec/keyway-router
 readonly AGENT_BINARY_PATH=/usr/bin/keyway
@@ -63,6 +72,13 @@ library_dependencies() {
 }
 
 shared_libraries="$(library_dependencies)"
+needed_glibc="$(printf '%s' "$shared_libraries" | sed -n 's/.*libc6 (>= \([0-9.]*\)).*/\1/p')"
+
+if dpkg --compare-versions "${needed_glibc:-0}" gt "$OLDEST_GLIBC"; then
+    printf 'Note: these binaries need glibc %s, so the packages will not install on the oldest\n' \
+        "$needed_glibc"
+    printf 'systems they name; KEYWAY_BUILD_ROOT builds them for those.\n'
+fi
 
 # Lists the crates linked into the binaries, with their licenses.
 third_party_notices() {
@@ -102,6 +118,24 @@ write_tree() {
     sed "s#@KEYWAY_SETTINGS_BIN@#$SETTINGS_BINARY_PATH#" "$project_dir/packaging/keyway-settings.desktop" \
         > "$root/usr/share/applications/keyway-settings.desktop"
 
+    # The login screen: its own start of the agent, by whichever of the two ways the installed
+    # GDM has, and the extension turned on in its settings.
+    sed "s#@KEYWAY_BIN@#$AGENT_BINARY_PATH#" "$project_dir/packaging/keyway-login.service" \
+        > "$root/usr/lib/systemd/user/keyway-login.service"
+
+    local login_target
+
+    for login_target in "${LOGIN_SESSION_TARGETS[@]}"; do
+        install -d -- "$root/usr/lib/systemd/user/$login_target.wants"
+        ln -s ../keyway-login.service "$root/usr/lib/systemd/user/$login_target.wants/"
+    done
+
+    install -d -- "$root$GDM_DATA_DIRECTORY/greeter/autostart"
+    sed "s#@KEYWAY_BIN@#$AGENT_BINARY_PATH#" "$project_dir/packaging/keyway-login.desktop" \
+        > "$root$GDM_DATA_DIRECTORY/greeter/autostart/keyway.desktop"
+    install -D -m 644 -- "$project_dir/packaging/keyway-login.dconf" \
+        "$root$GDM_DATA_DIRECTORY/dconf/50-keyway-settings"
+
     install -d -- "$root$(dirname -- "$SESSION_ENTRY_PATH")"
     sed "s#@KEYWAY_BIN@#$AGENT_BINARY_PATH#" "$project_dir/packaging/keyway-session.desktop" \
         > "$root$SESSION_ENTRY_PATH"
@@ -140,8 +174,11 @@ write_tree() {
         third_party_notices
     } > "$doc_dir/copyright"
 
-    printf '%s (%s) stable; urgency=medium\n\n  * The Spanish and the Greek texts were proofread and corrected.\n\n -- %s  %s\n' \
-        "$PACKAGE_NAME" "$2" "$maintainer" "$(date -R)" \
+    printf '%s (%s) stable; urgency=medium\n\n  * %s\n  * %s\n\n -- %s  %s\n' \
+        "$PACKAGE_NAME" "$2" \
+        'Keyway replaces the keyboard switcher on the login screen of GDM too.' \
+        'Runs on GNOME Shell 42 to 45 too, and so on Ubuntu 22.04 and Debian 12.' \
+        "$maintainer" "$(date -R)" \
         | gzip -9n > "$doc_dir/changelog.gz"
 }
 
@@ -194,6 +231,6 @@ build_package() {
     printf 'Built: %s\n' "$output"
 }
 
-build_package ubuntu depends 'Built for Ubuntu 24.04 and later with GNOME Shell or Cinnamon.'
-build_package debian depends 'Built for Debian 13 and later with GNOME Shell or Cinnamon.'
+build_package ubuntu depends 'Built for Ubuntu 22.04 and later with GNOME Shell or Cinnamon.'
+build_package debian depends 'Built for Debian 12 and later with GNOME Shell or Cinnamon.'
 build_package mint suggests 'Built for the Cinnamon edition of Linux Mint 22 and later.'

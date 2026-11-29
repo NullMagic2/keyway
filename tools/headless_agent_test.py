@@ -21,6 +21,8 @@ from pathlib import Path
 WAYLAND_DISPLAY = "keyway-test"
 SOCKET_NAME = "router.sock"
 EXTENSION_UUID = "keyway@local"
+LOCALE_SERVICE = "headless_locale_service.py"
+LOGIN_SCREEN_MODE = "gdm"
 TWO_LAYOUTS = ["br", "gr+simple"]
 THREE_LAYOUTS = ["br", "gr+simple", "us"]
 FIVE_LAYOUTS = ["br", "gr+simple", "us", "de", "fr"]
@@ -75,6 +77,8 @@ SHELL_LIFT_WINDOW = """(() => {
     actor.show();
 })()"""
 SHELL_ACTOR_AT = ("global.stage.get_actor_at_pos(imports.gi.Clutter.PickMode.REACTIVE, %d, %d)")
+# The class of the popup that the Shell shows while its own shortcut switches layouts.
+SHELL_POPUP_CLASS = "InputSourcePopup"
 HOLD_SUPER_TAP_SPACE = "['KEY_Super_L', 1], ['KEY_space', 1], ['KEY_space', 0]"
 HOLD_SHIFT_SUPER_TAP_SPACE = "['KEY_Shift_L', 1], " + HOLD_SUPER_TAP_SPACE
 RELEASE_SUPER = "['KEY_Super_L', 0]"
@@ -207,6 +211,46 @@ class GnomeDesktop:
         desktop_eval(SHELL_KEYS % f"['KEY_{name}', {int(held)}]")
 
 
+class GnomeLoginDesktop(GnomeDesktop):
+    """GNOME Shell as GDM starts it for its login screen, headless and with no GDM behind it.
+
+    Its layouts are the system's, which a stand-in on a private system bus answers for, so
+    nothing here reaches the machine's own system services or its login manager.
+    """
+
+    def __init__(self):
+        self.layouts = []
+
+    def set_layouts(self, layouts):
+        self.layouts = layouts
+
+    def start(self, log):
+        bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address"],
+                               stdout=subprocess.PIPE, stderr=log, text=True)
+        address = bus.stdout.readline().strip()
+        names = [layout.partition("+") for layout in self.layouts]
+        service = subprocess.Popen(
+            [sys.executable, "-I", str(Path(__file__).with_name(LOCALE_SERVICE)), address,
+             ",".join(name[0] for name in names), ",".join(name[2] for name in names)],
+            stdout=subprocess.PIPE, stderr=log, text=True)
+
+        service.stdout.readline()
+        os.environ["DBUS_SYSTEM_BUS_ADDRESS"] = address
+        os.environ["WAYLAND_DISPLAY"] = WAYLAND_DISPLAY
+
+        shell = subprocess.Popen(
+            ["gnome-shell", "--headless", "--wayland", "--no-x11", "--unsafe-mode",
+             f"--mode={LOGIN_SCREEN_MODE}", "--virtual-monitor", "1280x720",
+             f"--wayland-display={WAYLAND_DISPLAY}"],
+            stdout=log, stderr=subprocess.STDOUT)
+
+        return [shell, service, bus]
+
+    def enable_extension(self):
+        """As GDM's own settings do for its login screen, where a package turns Keyway on."""
+        gsettings_set("org.gnome.shell", "enabled-extensions", f"['{EXTENSION_UUID}']")
+
+
 class CinnamonDesktop:
     """Cinnamon 6.4 and older on a private X server, whose daemon applies the layouts."""
 
@@ -303,7 +347,8 @@ def cinnamon_desktop():
     return CinnamonDesktop()
 
 
-DESKTOPS = {"gnome": GnomeDesktop, "cinnamon": cinnamon_desktop}
+DESKTOPS = {"gnome": GnomeDesktop, "gnome-login": GnomeLoginDesktop,
+            "cinnamon": cinnamon_desktop}
 desktop = None
 
 
@@ -492,8 +537,12 @@ def indicator_flag_shown():
 
 
 def menu_rows_show_only_names():
-    """True when each layout's row holds one text; a label and the text actor in it count once."""
-    texts = ("const texts = actor => [typeof actor.text === 'string' ? actor.text : '',"
+    """True when each layout's row holds one text; a label and the text actor in it count once.
+
+    The mark of the active layout does not count, which is a character before GNOME Shell 46.
+    """
+    texts = ("const texts = actor => actor.has_style_class_name?.('popup-menu-ornament') ? [] :"
+             " [typeof actor.text === 'string' ? actor.text : '',"
              " ...actor.get_children().flatMap(texts)];")
     rows = f"{desktop.indicator}._layoutSection._getMenuItems()"
     one_text = "item => new Set(texts(item.actor ?? item).filter(Boolean)).size === 1"
@@ -527,8 +576,25 @@ def save_screenshot(name):
     desktop.save_screenshot(Path(directory) / name)
 
 
+def gnome_menu_rows_line_up():
+    """True when a layout's row and the keyboard's begin at the same place in the open menu.
+
+    A row begins with its flag or text; the place it keeps for the selection mark is not it.
+    """
+    start = ("row => row.get_children().find(child =>"
+             " !child.has_style_class_name('popup-menu-ornament')).get_transformed_position()[0]")
+    rows = (f"[{desktop.indicator}._layoutSection._getMenuItems()[0],"
+            f" {desktop.indicator}._keyboardItem]")
+
+    return '"1"' in desktop_eval(f"String(new Set({rows}.map({start})).size)")
+
+
 def screenshot_indicator_menu():
     desktop_eval(f"{desktop.indicator}.menu.open()")
+
+    if isinstance(desktop, GnomeDesktop):
+        wait_until("the menu's rows line up", gnome_menu_rows_line_up)
+
     save_screenshot("indicator-menu.png")
     desktop_eval(f"{desktop.indicator}.menu.close()")
 
@@ -558,6 +624,33 @@ def test_replaces_the_desktop_switcher():
     desktop_eval(f"{desktop.indicator}._layoutSection._getMenuItems()[0].activate(null)")
     wait_until("the first layout is active again", lambda: active_source() == "br")
     check("the desktop's switcher is still hidden", not desktop_switcher_is_visible())
+
+
+def test_login_screen(router):
+    """The login screen has Keyway's switcher with the system's layouts, and nothing else."""
+    check("the Shell runs as the login screen",
+          f'"{LOGIN_SCREEN_MODE}"' in desktop_eval("Main.sessionMode.currentMode"))
+    wait_until("Keyway's indicator shows the system's first layout",
+               lambda: indicator_shows("br"))
+    check("with its flag, as in a user's session", indicator_flag_shown())
+    wait_until("the login screen's own switcher is hidden",
+               lambda: not desktop_switcher_is_visible())
+    check("the menu lists the system's layouts", '"2"' in layout_item_count(), layout_item_count())
+    check("and offers nothing that needs a user: no keyboard, language or settings",
+          '"true"' in desktop_eval(
+              f"(menu => String([menu._keyboardItem, menu._languagesItem, menu._settingsItem]"
+              f".every(item => !item.visible)))({desktop.indicator})"))
+
+    router.send(NEXT_LAYOUT)
+    wait_until("the switching shortcut works there", lambda: active_source() == "gr+simple")
+    wait_until("and the indicator follows it", lambda: indicator_shows("gr+simple"))
+    desktop_eval(f"{desktop.indicator}.menu.open()")
+    save_screenshot("login-screen-menu.png")
+    desktop_eval(f"{desktop.indicator}.menu.close()")
+
+    desktop_eval(f"{desktop.indicator}._layoutSection._getMenuItems()[0].activate(null)")
+    wait_until("choosing a layout in the menu switches to it", lambda: active_source() == "br")
+    check("the login screen's switcher is still hidden", not desktop_switcher_is_visible())
 
 
 def test_taskbar_menu_opens_the_settings_window():
@@ -1123,7 +1216,10 @@ def shell_keys(keys):
 
 
 def shell_popup_exists():
-    return '"true"' in desktop_eval(f"String(!!{SHELL_INPUT_SOURCES}._switcherPopup)")
+    """Looks among what the Shell draws, as only later Shells keep the popup where it is made."""
+    popups = "Main.uiGroup.get_children().filter(actor => actor.constructor.name === '%s')"
+
+    return '"1"' in desktop_eval(f"String({popups % SHELL_POPUP_CLASS}.length)")
 
 
 def test_super_space_has_no_popup():
@@ -1208,6 +1304,11 @@ def test_configuration_reloads(router, config_path):
     check("the code stays without flags", indicator_shows("br"))
     config_path.write_text('[indicator]\nflags = true\n')
     wait_until("turning flags on shows them again", indicator_flag_shown)
+
+    if isinstance(desktop, GnomeDesktop):
+        desktop_eval(f"{desktop.indicator}.menu.open()")
+        wait_until("and the menu's rows line up as before", gnome_menu_rows_line_up)
+        desktop_eval(f"{desktop.indicator}.menu.close()")
 
     router.drain()
     config_path.write_text("this is not valid\n")
@@ -1478,6 +1579,13 @@ def main():
                                      stdout=agent_log, stderr=subprocess.STDOUT)
 
             test_waits_for_extension_then_configures(router)
+
+            if isinstance(desktop, GnomeLoginDesktop):
+                test_login_screen(router)
+                print("ALL LOGIN SCREEN TESTS PASSED", flush=True)
+
+                return
+
             test_replaces_the_desktop_switcher()
             test_taskbar_menu_opens_the_settings_window()
             test_on_screen_keyboard(router, window_script, config_path)

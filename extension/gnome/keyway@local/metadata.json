@@ -2,6 +2,7 @@
   "uuid": "keyway@local",
   "name": "Keyway",
   "description": "Replaces the keyboard layout switcher with Keyway's, and lets its agent switch layouts and type Alt code characters.",
-  "shell-version": ["46", "47", "48", "49", "50"],
+  "shell-version": ["42", "43", "44", "45", "46", "47", "48", "49", "50"],
+  "session-modes": ["user", "gdm"],
   "version": 1
 }
